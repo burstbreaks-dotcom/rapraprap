@@ -1,0 +1,12 @@
+<?php
+header('Content-Type: application/json');
+header('Cache-Control: no-store');
+
+$state_file = __DIR__ . '/../data/state.json';
+
+if (!file_exists($state_file)) {
+    echo json_encode(['ready' => false]);
+    exit;
+}
+
+echo file_get_contents($state_file);
