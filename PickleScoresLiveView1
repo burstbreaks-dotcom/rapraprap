@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Scoreboard</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { background: #0a0a0a; color: #fff; min-height: 100vh; display: flex; flex-direction: column; }
+        .topbar { display: flex; justify-content: space-between; align-items: center; padding: 14px 28px; background: #141414; border-bottom: 1px solid #222; flex-shrink: 0; }
+        .topbar-title { font-size: 0.85rem; color: #555; text-transform: uppercase; letter-spacing: 2px; }
+        .topbar-right { display: flex; align-items: center; gap: 14px; font-size: 0.8rem; color: #555; }
+        .live-badge { display: flex; align-items: center; gap: 6px; color: #22c55e; font-weight: 700; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 1px; }
+        .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 6px #22c55e; animation: pulse 1.4s infinite; }
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.25} }
+        .timer-bar { text-align: center; padding: 10px; background: #111; border-bottom: 1px solid #1a1a1a; font-size: 0.75rem; color: #444; letter-spacing: 1px; text-transform: uppercase; }
+        .timer-bar span { font-size: 1.1rem; font-weight: 700; color: #666; font-variant-numeric: tabular-nums; letter-spacing: 2px; margin: 0 8px; }
+        .winner-banner { display: none; text-align: center; padding: 18px; font-size: 1.6rem; font-weight: 900; letter-spacing: 1px; text-transform: uppercase; animation: flash 1s infinite alternate; }
+        @keyframes flash { from{opacity:1} to{opacity:0.6} }
+        .winner-banner.red  { background: #dc3545; color: #fff; }
+        .winner-banner.blue { background: #0d6efd; color: #fff; }
+        .alert-bar { display: none; text-align: center; padding: 12px; background: #ff9800; color: #000; font-weight: 700; font-size: 1rem; }
+        .scoreboard { display: flex; flex: 1; }
+        .side { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 20px; text-align: center; }
+        .side.red  { background: #dc3545; }
+        .side.blue { background: #0d6efd; }
+        .team-name { font-size: clamp(1.4rem, 4vw, 2.8rem); font-weight: 900; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 10px; }
+        .sets-label { font-size: clamp(0.8rem, 1.5vw, 1rem); opacity: 0.7; margin-bottom: 14px; }
+        .pip-row { display: flex; gap: 10px; margin-bottom: 30px; justify-content: center; }
+        .pip { width: clamp(16px, 2vw, 24px); height: clamp(16px, 2vw, 24px); border-radius: 50%; border: 2px solid rgba(255,255,255,0.5); background: transparent; }
+        .pip.filled { background: #fff; border-color: #fff; }
+        .score { font-size: clamp(5rem, 18vw, 14rem); font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1; margin-bottom: 20px; }
+        .serve-indicator { font-size: clamp(1rem, 2.5vw, 1.6rem); letter-spacing: 6px; opacity: 0.85; min-height: 2rem; }
+        .round-info { text-align: center; padding: 14px; background: #161616; border-top: 1px solid #222; font-size: 0.85rem; color: #555; letter-spacing: 1px; }
+        #overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: flex; align-items: center; justify-content: center; font-size: 1rem; color: #555; letter-spacing: 2px; text-transform: uppercase; }
+        @media(max-width: 600px) { .scoreboard { flex-direction: column; } }
+    </style>
+</head>
+<body>
+<div id="overlay">Waiting for match data…</div>
+<div class="topbar">
+    <div class="topbar-title">Live Scoreboard</div>
+    <div class="topbar-right">
+        <div class="live-badge"><span class="live-dot"></span> Live</div>
+        <span id="lastUpdate">—</span>
+    </div>
+</div>
+<div class="timer-bar">Set Time &nbsp;<span id="timerDisplay">00:00</span></div>
+<div class="winner-banner" id="winnerBanner"></div>
+<div class="alert-bar"     id="alertBar"></div>
+<div class="scoreboard">
+    <div class="side red">
+        <div class="team-name"  id="redName">Red Team</div>
+        <div class="sets-label" id="redSetsLabel">Sets Won: 0</div>
+        <div class="pip-row"    id="redPips"></div>
+        <div class="score"      id="redScore">0</div>
+        <div class="serve-indicator" id="redServe"></div>
+    </div>
+    <div class="side blue">
+        <div class="team-name"  id="blueName">Blue Team</div>
+        <div class="sets-label" id="blueSetsLabel">Sets Won: 0</div>
+        <div class="pip-row"    id="bluePips"></div>
+        <div class="score"      id="blueScore">0</div>
+        <div class="serve-indicator" id="blueServe"></div>
+    </div>
+</div>
+<div class="round-info" id="roundInfo">Set 1 · Best of 5</div>
+<script>
+(function () {
+    const overlay      = document.getElementById('overlay');
+    const winnerBanner = document.getElementById('winnerBanner');
+    const alertBar     = document.getElementById('alertBar');
+    const timerEl      = document.getElementById('timerDisplay');
+    const lastUpdate   = document.getElementById('lastUpdate');
+    let timerInterval  = null;
+
+    function pad(n) { return String(n).padStart(2, '0'); }
+
+    function renderPips(container, won, needed) {
+        container.innerHTML = '';
+        for (let i = 0; i < needed; i++) {
+            const d = document.createElement('div');
+            d.className = 'pip' + (i < won ? ' filled' : '');
+            container.appendChild(d);
+        }
+    }
+
+    function startTimer(base) {
+        clearInterval(timerInterval);
+        let ticks = 0;
+        function tick() {
+            const s = base + ticks;
+            timerEl.textContent = pad(Math.floor(s / 60)) + ':' + pad(s % 60);
+        }
+        tick();
+        timerInterval = setInterval(function () { ticks++; tick(); }, 1000);
+    }
+
+    function freezeTimer(secs) {
+        clearInterval(timerInterval);
+        timerEl.textContent = pad(Math.floor(secs / 60)) + ':' + pad(secs % 60);
+    }
+
+    function apply(state) {
+        if (!state || !state.ready) return;
+        overlay.style.display = 'none';
+        const wn = state.wins_needed ?? 3;
+        document.getElementById('redName').textContent   = state.red_name  ?? 'Red Team';
+        document.getElementById('blueName').textContent  = state.blue_name ?? 'Blue Team';
+        document.getElementById('redScore').textContent  = state.red_score  ?? 0;
+        document.getElementById('blueScore').textContent = state.blue_score ?? 0;
+        const rw = state.red_rounds_won  ?? 0;
+        const bw = state.blue_rounds_won ?? 0;
+        document.getElementById('redSetsLabel').textContent  = 'Sets Won: ' + rw + ' / ' + wn;
+        document.getElementById('blueSetsLabel').textContent = 'Sets Won: ' + bw + ' / ' + wn;
+        renderPips(document.getElementById('redPips'),  rw, wn);
+        renderPips(document.getElementById('bluePips'), bw, wn);
+        const rs = state.red_serves  ?? 0;
+        const bs = state.blue_serves ?? 0;
+        document.getElementById('redServe').textContent  = rs > 0 ? '●'.repeat(rs)  + '○'.repeat(2 - rs)  : '';
+        document.getElementById('blueServe').textContent = bs > 0 ? '●'.repeat(bs) + '○'.repeat(2 - bs) : '';
+        document.getElementById('roundInfo').textContent =
+            'Set ' + (state.current_round ?? 1) + '  ·  Best of ' + (state.series_length ?? 5);
+        if (state.match_winner) {
+            const isRed = state.match_winner === 'Red';
+            winnerBanner.style.display = 'block';
+            winnerBanner.className     = 'winner-banner ' + (isRed ? 'red' : 'blue');
+            winnerBanner.textContent   = '🏆 ' + (isRed ? state.red_name : state.blue_name) + ' Wins the Match!';
+        } else {
+            winnerBanner.style.display = 'none';
+        }
+        if (state.alert_message) {
+            alertBar.style.display = 'block';
+            alertBar.textContent   = state.alert_message;
+        } else {
+            alertBar.style.display = 'none';
+        }
+        state.timer_running ? startTimer(state.timer_elapsed ?? 0) : freezeTimer(state.timer_elapsed ?? 0);
+        const now = new Date();
+        lastUpdate.textContent = 'Updated ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+    }
+
+    function poll() {
+        fetch('/state.php?t=' + Date.now())
+            .then(function (r) { return r.json(); })
+            .then(apply)
+            .catch(function () {});
+    }
+
+    poll();
+    setInterval(poll, 2000);
+})();
+</script>
+</body>
+</html>
